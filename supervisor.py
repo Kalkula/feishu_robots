@@ -56,6 +56,8 @@ logging.basicConfig(
 logger = logging.getLogger("supervisor")
 
 PORT = int(os.getenv("SUPERVISOR_PORT", "8901"))
+# 报名 payload 里 user_text 的上限：正常是一条消息文本，但可能附带云文档正文
+MAX_USER_TEXT = int(os.getenv("ROUNDTABLE_MAX_USER_TEXT", "20000"))
 
 
 @dataclass
@@ -206,7 +208,9 @@ class Orchestrator:
                 pending = _Pending(
                     chat_id=chat_id,
                     title=(payload.get("title") or "").strip()[:120],
-                    user_text=(payload.get("user_text") or payload.get("title") or "").strip()[:500],
+                    # 报名里可能带云文档正文（最多 1.5 万字），给足空间；
+                    # 太长的在下面 _run 里按 token 预算截断。
+                    user_text=(payload.get("user_text") or payload.get("title") or "").strip()[:MAX_USER_TEXT],
                     sender_id=(payload.get("sender_id") or "").strip(),
                     expected=max(0, int(payload.get("expected") or 0)),
                     deadline=now + JOIN_WINDOW_SECONDS,

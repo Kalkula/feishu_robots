@@ -229,11 +229,16 @@ def kickoff_text(topic_title: str, participants: list[BotIdentity], rounds: int)
     )
 
 
-def join_payload_from_message(msg, *, title: str, self_role: str, precise: bool) -> dict:
+def join_payload_from_message(
+    msg, *, title: str, self_role: str, precise: bool, user_text: str | None = None
+) -> dict:
     """报名用的 payload：只带自己角色，不依赖跨应用的 open_id 比对。
 
     precise=True 表示本机器人能准确判断「自己被 @」（bot_open_id 已知且匹配），
     supervisor 会优先采信 precise 报名。
+
+    user_text 是给 supervisor 的完整诉求（可含云文档正文）；title 只做话题标题，
+    会被截到 120 字，所以正文不要指望 title 传过去。
     """
     return {
         "chat_id": msg.chat_id,
@@ -241,7 +246,7 @@ def join_payload_from_message(msg, *, title: str, self_role: str, precise: bool)
         "title": title,
         "role_key": self_role,
         "sender_id": msg.sender_id,
-        "user_text": title,
+        "user_text": (user_text or title),
         "precise": bool(precise),
         "expected": max(
             len(getattr(msg, "mention_open_ids", []) or []),

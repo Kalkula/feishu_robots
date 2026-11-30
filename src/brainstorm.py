@@ -83,6 +83,13 @@ def is_roundtable_trigger(text: str) -> bool:
     return any(kw in raw for kw in KEYWORDS)
 
 
+def _condense(text: str, limit: int = 2000) -> str:
+    """落库用的精简版：完整输入可能有上万字云文档正文，别让它灌进每轮 transcript。"""
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}…（原文共 {len(text)} 字，此处仅存前 {limit} 字）"
+
+
 class Brainstorm:
     def __init__(self, settings: Settings, llm: LLMClient, store: Store, reply_fn):
         self.settings = settings
@@ -107,13 +114,17 @@ class Brainstorm:
         """该群是否有进行中的头脑风暴（本角色参与）。"""
         return bool(self.store.active_topic(chat_id, role_key))
 
-    def handle(self, msg, role: Role, cmd: BSCommand) -> bool:
-        """处理 /bs 指令；返回 True 表示已处理。"""
+    def handle(self, msg, role: Role, cmd: BSCommand, user_input: str | None = None) -> bool:
+        """处理 /bs 指令；返回 True 表示已处理。
+
+        user_input 是调用方组装好的完整输入（含云文档正文/附件抽取文本），
+        只有开场（start）用得到；其它动作传 None 即可。
+        """
         if cmd.action == "help":
             self.reply(msg.message_id, HELP_TEXT)
             return True
         if cmd.action == "start":
-            self.start(msg, role, cmd.title)
+            self.start(msg, role, cmd.title, user_input=user_input)
             return True
         if cmd.action == "note":
             ok = self.note(msg, role)
@@ -129,8 +140,13 @@ class Brainstorm:
 
     # ---------- 开始 ----------
 
-    def start(self, msg, role: Role, title: str) -> None:
+    def start(
+        self, msg, role: Role, title: str, user_input: str | None = None
+    ) -> None:
         title = (title or "").strip()[:120] or "未命名话题"
+        # 完整输入可能含上万字云文档正文：发给模型，但落库只存精简版，避免 transcript 膨胀
+        body = (user_input or "").strip()
+        stored = _condense(body or title)
         old = self.store.active_topic(msg.chat_id, role.key)
         if old:
             self.store.close_topic(old["id"])
@@ -143,9 +159,11 @@ class Brainstorm:
             created_by=msg.sender_id,
             rounds=0,
         )
-        self.store.add_message(topic_id, "user", title, is_bot=False, sender_id=msg.sender_id)
-        prompt = (
-            f"【头脑风暴开始】话题：{title}\n"
+        self.store.add_message(topic_id, "user", stored, is_bot=False, sender_id=msg.sender_id)
+        prompt = f"【头脑风暴开始】话题：{title}\n"
+        if body and body != title:
+            prompt += f"\n用户提供的原始材料（消息正文/云文档/附件内容）：\n{body}\n"
+        prompt += (
             "请以你的专业身份：\n"
             "1) 用一句话复述你对话题的理解（确认对齐）；\n"
             "2) 给出 3 个不同切入方向，每个一句话；\n"
@@ -186,7 +204,7 @@ class Brainstorm:
             "总字数不超过 300 字；用加粗要点和短列表，不要 Markdown 表格、不要复述整段讨论。\n"
             "只用通用术语和讨论里已有的说法，严禁生造新词或自造缩略词，字数不够就少讲一点。"
         )
-        self.store.add_message(topic["id"], "user", text, is_bot=False, sender_id=msg.sender_id)
+        self.store.add_message(topic["id"], "user", _condense(text), is_bot=False, sender_id=msg.sender_id)
         try:
             answer = self.llm.chat(role, [], prompt)
         except Exception as exc:  # noqa: BLE001

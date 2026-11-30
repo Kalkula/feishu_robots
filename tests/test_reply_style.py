@@ -74,6 +74,29 @@ check("圆桌提示词限制字数", "200 字" in prompt)
 check("圆桌提示词禁止表格", "表格" in prompt)
 check("圆桌提示词禁止生造术语", "生造" in prompt)
 
+# ---------- 单对单问答的放宽版约束：只按次追加，不进 system_prompt ----------
+chat_rules = settings.reply_style_chat_rules
+check("单对单放宽约束已加载", bool(chat_rules.strip()))
+check("单对单上限默认 600 字", "600" in chat_rules)
+check("单对单放宽约束说明覆盖篇幅条款", "覆盖" in chat_rules)
+check("单对单放宽仍保留术语纪律", "生造" in chat_rules)
+check(
+    "单对单放宽不进 system_prompt",
+    not any(chat_rules in role.system_prompt for role in settings.roles),
+)
+
+os.environ["REPLY_STYLE_CHAT_MAX_CHARS"] = "800"
+check("REPLY_STYLE_CHAT_MAX_CHARS 可覆盖单对单上限", "800" in Settings.load().reply_style_chat_rules)
+del os.environ["REPLY_STYLE_CHAT_MAX_CHARS"]
+
+# 追加方式：约束拼在用户消息前面，历史不受污染；没有约束时原样返回。
+from src.llm import _with_extra_rules  # noqa: E402
+
+merged = _with_extra_rules("寄生电阻怎么提准？", chat_rules)
+check("约束拼在用户消息前", merged.startswith("【本次回复要求】") and "寄生电阻怎么提准？" in merged)
+check("约束与问题分区标记", "【用户消息】" in merged)
+check("没有约束时原样返回", _with_extra_rules("原始问题", "") == "原始问题")
+
 failed = [name for name, ok in checks if not ok]
 if failed:
     print(f"❌ 失败：{failed}")

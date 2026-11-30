@@ -159,11 +159,6 @@ class AgentApp:
                 len(msg.attachments),
             )
 
-            # 入站附件：图片/文件由本机器人接管（下载 → 落盘 → 抽文本 → 交给模型）
-            if msg.attachments:
-                self._handle_incoming_media(msg)
-                return
-
             # /send 指令：把本机文件/图片发到当前会话
             media_cmd = _MEDIA_CMD.match(msg.text.strip())
             if media_cmd:
@@ -189,25 +184,35 @@ class AgentApp:
             # -> 各机器人各自向 supervisor 报名，supervisor 收齐后统一编排，避免抢答。
             # 注意：不能用 mention_open_ids 的数量判断「@ 了几个机器人」——
             # 飞书 open_id 是「应用 × 机器人」维度的，跨应用比不出来。
+            # 放在「入站附件」之前：单机器人能读的输入（附件/图片/云文档）圆桌也必须能读，
+            # 否则用户发图 + @ 两个机器人时，消息会被单机器人路径吃掉、圆桌根本不启动。
             if msg.mentioned_bot and is_roundtable_trigger(routed.content):
                 if self._start_roundtable(msg, routed.content):
                     return
 
+            # 入站附件：图片/文件由本机器人接管（下载 → 落盘 → 抽文本 → 交给模型）
+            if msg.attachments:
+                self._handle_incoming_media(msg, routed)
+                return
+
             # 单机器人头脑风暴指令（/bs、头脑风暴：xxx）
             bs_cmd = parse_command(routed.content)
             if bs_cmd.action != "none":
-                self.brainstorm.handle(msg, routed.role, bs_cmd)
+                # 开场也要带上云文档正文/附件文本，否则话题只剩一句标题
+                bs_input = (
+                    self._build_user_input(msg, routed.content)
+                    if bs_cmd.action == "start"
+                    else None
+                )
+                self.brainstorm.handle(msg, routed.role, bs_cmd, user_input=bs_input)
                 return
 
             session_key = SessionStore.make_key(
                 msg.chat_id, msg.sender_id, routed.role.key
             )
 
-            # 消息里带飞书云文档链接时，先抓成上下文，再让模型基于文档回答
-            user_text = routed.content
-            doc_context = self._doc_context(msg.text)
-            if doc_context:
-                user_text = f"{doc_context}\n\n用户消息：{routed.content}"
+            # 统一输入组装：云文档正文 + 附件/图片抽取的文本 + 用户原话
+            user_text = self._build_user_input(msg, routed.content)
 
             # 重置会话：清空当前用户在该群下所有角色的会话
             if routed.is_reset:
@@ -225,7 +230,10 @@ class AgentApp:
             if routed.has_content and self.brainstorm.has_active(
                 msg.chat_id, routed.role.key
             ):
-                self.brainstorm.turn(msg, routed.role, routed.content)
+                # 讨论中的每一轮也带上云文档/附件内容，和单机器人问答保持一致
+                self.brainstorm.turn(
+                    msg, routed.role, self._build_user_input(msg, routed.content)
+                )
                 return
 
             if not routed.has_content:
@@ -255,8 +263,12 @@ class AgentApp:
         title = _roundtable_title(text)
         # precise=True 表示本机器人能准确判断「自己被 @」（.env 里配了正确的 open_id）
         precise = bool(getattr(self.feishu, "bot_open_id", None))
+        # 圆桌由 supervisor 统一发言，各机器人进程自己不回消息 —— 所以单机器人能读的
+        # 输入（云文档正文、图片/文件抽取的文本）必须在这里就抓齐，随报名一起送过去。
+        # title 会被截到 120 字，正文走 user_text。
+        user_text = self._build_user_input(msg, text)
         payload = join_payload_from_message(
-            msg, title=title, self_role=role_key, precise=precise
+            msg, title=title, self_role=role_key, precise=precise, user_text=user_text
         )
         ok, message = dispatch_join(payload)
         if ok:
@@ -265,7 +277,7 @@ class AgentApp:
         logger.warning("圆桌报名失败：%s", message)
         # supervisor 不可用时退回旧的 open_id 投递（至少单机器人视角还能试一次）
         fallback = payload_from_message(msg, title=title, self_role=role_key)
-        fallback["user_text"] = title
+        fallback["user_text"] = user_text
         ok2, message2 = dispatch_roundtable(fallback)
         if ok2:
             return True
@@ -309,6 +321,25 @@ class AgentApp:
         except Exception as exc:  # noqa: BLE001
             logger.warning("云文档上下文构建失败：%s", exc)
             return ""
+
+    def _build_user_input(self, msg: IncomingMessage, content: str) -> str:
+        """把这条消息里所有「可读的数据」拼成给模型的输入。
+
+        单机器人问答、圆桌报名、头脑风暴开场都走这里 —— 这样新增一种输入能力
+        （云文档、图片、文件…）只要改这一个函数，三条链路自动都支持，不会再出现
+        「单机器人能读、圆桌读不到」的接线缺口。
+        """
+        parts: list[str] = []
+        doc_context = self._doc_context(msg.text)
+        if doc_context:
+            parts.append(doc_context)
+        media_context = self._attachments_context(msg)
+        if media_context:
+            parts.append(media_context)
+        if parts:
+            parts.append(f"用户消息：{content}")
+            return "\n\n".join(parts)
+        return content
 
     # ---------- 文件 / 图片 ----------
 
@@ -359,10 +390,18 @@ class AgentApp:
                 f"❌ 发送失败：{path.name}（请检查机器人 im:resource 权限与文件大小）",
             )
 
-    def _handle_incoming_media(self, msg: IncomingMessage) -> None:
+    def _handle_incoming_media(self, msg: IncomingMessage, routed=None) -> None:
         """用户发来图片/文件：下载落盘、抽取文本，再交给模型回答。"""
-        role = self.router.route(msg.text or "", mentioned_bot=True).role
-        session_key = SessionStore.make_key(msg.chat_id, msg.sender_id, role.key)
+        routed = routed or self.router.route(msg.text or "", mentioned_bot=True)
+        session_key = SessionStore.make_key(msg.chat_id, msg.sender_id, routed.role.key)
+        user_text = self._build_user_input(msg, msg.text or "")
+        logger.info("处理入站附件 chat=%s attachments=%d", msg.chat_id, len(msg.attachments))
+        self._answer(msg, routed.role, user_text, session_key)
+
+    def _attachments_context(self, msg: IncomingMessage) -> str:
+        """下载消息里的图片/文件、落盘并抽取文本，返回给模型看的说明（无附件返回空串）。"""
+        if not msg.attachments:
+            return ""
         parts: list[str] = []
         for att in msg.attachments:
             data = self.feishu.download_resource(
@@ -392,8 +431,7 @@ class AgentApp:
                     f"【用户上传了文件：{name}，已保存到：{saved}。"
                     "该格式无法解析，请让用户说明需求。】"
                 )
-        logger.info("处理入站附件 chat=%s attachments=%d", msg.chat_id, len(msg.attachments))
-        self._answer(msg, role, "\n\n".join(parts), session_key)
+        return "\n\n".join(parts)
 
     def _answer(
         self,
@@ -409,8 +447,12 @@ class AgentApp:
             self._reply_or_send(msg, "⏳ 已收到，正在思考……复杂问题可能需要 1–2 分钟。")
 
         history = self.sessions.get(session_key)
+        # 单对单问答（私聊 / 群里只问一个机器人）：按次追加放宽版风格约束，
+        # 篇幅上限从群聊的 300 字放宽到 REPLY_STYLE_CHAT_MAX_CHARS（默认 600）。
+        # 圆桌与头脑风暴走独立链路，不受影响。
+        extra_rules = self.settings.reply_style_chat_rules
         try:
-            answer = self.llm.chat(role, history, user_text)
+            answer = self.llm.chat(role, history, user_text, extra_rules=extra_rules)
         except Exception as exc:  # noqa: BLE001
             logger.exception("LLM 调用失败：%s", exc)
             if isinstance(exc, APITimeoutError):

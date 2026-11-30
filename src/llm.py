@@ -45,6 +45,14 @@ def _usage_numbers(resp_usage: Any) -> tuple[int, int, int]:
     return prompt, completion, cached
 
 
+def _with_extra_rules(user_text: str, extra_rules: str) -> str:
+    """把「本次请求专用」的补充约束拼到用户消息前面（没有约束时原样返回）。"""
+    rules = (extra_rules or "").strip()
+    if not rules:
+        return user_text
+    return f"【本次回复要求】\n{rules}\n\n【用户消息】\n{user_text}"
+
+
 class LLMClient:
     def __init__(self, settings: Settings, plans: PlanManager | None = None):
         self.settings = settings
@@ -107,11 +115,17 @@ class LLMClient:
             return self._client_for(spec), spec.model, spec
         return self._get_default_client(), (role.model or self.settings.llm_model), None
 
-    def chat(self, role: Role, history: list[dict], user_text: str) -> str:
-        """根据角色 system prompt + 历史 + 当前问题，返回模型回复。"""
+    def chat(
+        self, role: Role, history: list[dict], user_text: str, extra_rules: str = ""
+    ) -> str:
+        """根据角色 system prompt + 历史 + 当前问题，返回模型回复。
+
+        extra_rules 是本次请求专用的补充约束（例如单对单问答放宽篇幅）：
+        拼在最后一条用户消息前面，只影响这一次调用，不写进会话历史。
+        """
         messages: list[dict] = [{"role": "system", "content": role.system_prompt}]
         messages.extend(history)
-        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "user", "content": _with_extra_rules(user_text, extra_rules)})
 
         client, model, spec = self._resolve(role)
         kwargs = {

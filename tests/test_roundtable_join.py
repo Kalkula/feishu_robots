@@ -24,7 +24,7 @@ os.environ.setdefault("BRAINSTORM_DB", str(Path(tempfile.mkdtemp()) / "brainstor
 import supervisor  # noqa: E402
 from supervisor import Orchestrator  # noqa: E402
 from src.config import Settings  # noqa: E402
-from src.roundtable import load_directory  # noqa: E402
+from src.roundtable import load_directory, turn_prompt  # noqa: E402
 from src.store import Store  # noqa: E402
 
 checks: list[tuple[str, bool]] = []
@@ -56,7 +56,12 @@ def make_orchestrator() -> Orchestrator:
     orch._pending_lock = threading.Lock()
     orch.launched: list[dict] = []
     orch._launch = lambda chat_id, title, participants, payload: orch.launched.append(
-        {"chat_id": chat_id, "title": title, "roles": [p.role_key for p in participants]}
+        {
+            "chat_id": chat_id,
+            "title": title,
+            "roles": [p.role_key for p in participants],
+            "payload": payload,
+        }
     )
     return orch
 
@@ -94,6 +99,12 @@ check(
 )
 check("话题标题被带过去", orch.launched and "Rmap" in orch.launched[0]["title"])
 check("开桌后不再发提示", not orch.sender.sent)
+
+# user_text（用户原始诉求，可能含上万字云文档正文）必须原样带到 supervisor 侧，
+# 不能被 120 字标题或 500 字上限截断——这是线上「圆桌读不到文档」事故的根因。
+payload = orch.launched[0]["payload"] if orch.launched else {}
+check("报名 payload 带完整 user_text", payload.get("user_text") == "用 DSPF 建 Rmap/Cap view，按 net 看电阻瓶颈")
+check("payload 的 title 与 user_text 分开", payload.get("title") != payload.get("user_text"))
 
 # ---------- 场景 2：同一条消息重复报名（同一机器人多次投递）----------
 orch = make_orchestrator()
@@ -138,6 +149,17 @@ while time.time() < deadline and not orch.launched:
 elapsed = time.time() - started
 check("expected 达标后立即开桌", len(orch.launched) == 1)
 check(f"立即结算足够快（{elapsed:.2f}s < 0.15s）", elapsed < 0.15)
+
+# 圆桌每一轮的提示词必须带上用户原始诉求（含云文档正文），而不是只有话题标题。
+prompt = turn_prompt(
+    topic_title="DSPF 建立 Rmap view",
+    transcript="",
+    round_no=1,
+    total_rounds=2,
+    participant_names=["product", "rdlead"],
+    user_text="云文档正文：ppoly 方阻 13Ω vs M1 0.1Ω，3mA 偏小",
+)
+check("圆桌提示词含用户原始诉求", "ppoly 方阻 13Ω" in prompt)
 
 failed = [label for label, ok in checks if not ok]
 for label, ok in checks:

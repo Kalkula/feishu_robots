@@ -63,6 +63,8 @@ class Settings:
     instance_name: str = ""  # 机器人实例名（多机器人场景，仅用于日志/帮助标识）
     single_role_mode: bool = False  # 是否是「每个机器人只扮演一个角色」的模式
     reply_style_rules: str = ""  # 全局回复风格硬约束（追加到每个角色 system_prompt）
+    reply_style_chat_rules: str = ""  # 单对单问答的放宽版约束（按次追加，不进 system_prompt）
+    reply_style_chat_max_chars: int = 600  # 单对单问答的字数上限
     media_rules: str = ""  # 附件发送协议（追加到每个角色 system_prompt）
     media_enabled: bool = True  # 是否允许机器人发送本地文件/图片
     media_allowed_dirs: List[Path] = field(default_factory=list)  # 允许发送的目录白名单
@@ -157,6 +159,19 @@ class Settings:
         max_chars = int(os.getenv("REPLY_STYLE_MAX_CHARS") or data.get("max_chars") or 300)
         rules = str(data.get("rules") or "").replace("{max_chars}", str(max_chars)).strip()
         self.reply_style_rules = rules
+
+        # 单对单问答（私聊 / 群里只问一个机器人）：篇幅稍放宽，只在问答链路按次追加，
+        # 不写进 system_prompt —— 圆桌（200 字）和头脑风暴（300 字）保持简洁不变。
+        chat_max_chars = int(
+            os.getenv("REPLY_STYLE_CHAT_MAX_CHARS")
+            or data.get("chat_max_chars")
+            or 600
+        )
+        chat_overrides = str(data.get("chat_overrides") or "").replace(
+            "{chat_max_chars}", str(chat_max_chars)
+        ).replace("{max_chars}", str(max_chars)).strip()
+        self.reply_style_chat_rules = chat_overrides
+        self.reply_style_chat_max_chars = chat_max_chars
 
     def _load_media(self) -> None:
         """加载「发文件/图片」配置（config/media.yaml + 环境变量）。

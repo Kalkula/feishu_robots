@@ -27,7 +27,7 @@ from src.feishu_client import IncomingMessage  # noqa: E402
 
 
 class FakeLLM:
-    def chat(self, role, history, user_text):
+    def chat(self, role, history, user_text, extra_rules=""):
         return "离线测试回复"
 
 
@@ -169,7 +169,7 @@ from openai import APITimeoutError  # noqa: E402
 
 
 class TimeoutLLM:
-    def chat(self, role, history, user_text):
+    def chat(self, role, history, user_text, extra_rules=""):
         raise APITimeoutError(request=httpx.Request("POST", "https://example.invalid/v1/chat"))
 
 
@@ -266,7 +266,7 @@ check("/send 缺参数给出用法", any("用法" in text for _, text in fake_fe
 
 
 class MediaLLM:
-    def chat(self, role, history, user_text):
+    def chat(self, role, history, user_text, extra_rules=""):
         return f"报表如下，请查收。\n[[附件: {media_file}]]"
 
 
@@ -330,9 +330,11 @@ check(
 class CapturingLLM:
     def __init__(self):
         self.user_text = ""
+        self.extra_rules = ""
 
-    def chat(self, role, history, user_text):
+    def chat(self, role, history, user_text, extra_rules=""):
         self.user_text = user_text
+        self.extra_rules = extra_rules
         return "已读取文件"
 
 
@@ -358,9 +360,11 @@ class FakeDocs:
 
     def build_context(self, text):
         self.seen.append(text)
+        # 足够长的正文：用来证明圆桌拿到的不是被截断到 120 字的话题标题
+        body = "焊盘与走线的寄生电阻估算需要结合 WPE/LoD 效应与电源 IR drop。" * 60
         return (
             "【飞书云文档内容】\n来源：https://acme.feishu.cn/docx/AbC123\n类型：飞书文档\n\n"
-            "离线文档正文\n【文档内容结束】"
+            f"离线文档正文\n{body}\n【文档内容结束】"
         )
 
 
@@ -371,6 +375,114 @@ app._handle_message(event("看看 https://acme.feishu.cn/docx/AbC123", message_i
 check("有文档链接时抓取云文档", "离线文档正文" in capture.user_text)
 check("文档上下文与用户消息一起交给模型", "用户消息：" in capture.user_text)
 check("带文档链接的消息有回复", any("已读取文件" in text for _, text in fake_feishu.replies))
+
+# ---------- 输入能力一致性：圆桌/头脑风暴必须能读单机器人能读的所有输入 ----------
+# 背景：线上事故是「云文档只在普通问答分支注入」，圆桌报名只拿到 120 字标题。
+# 这三条断言锁住「一份输入、三条链路」——新增输入能力时改一处即可，链路不再掉队。
+
+app.llm = FakeLLM()
+app.brainstorm.llm = app.llm
+app.docs = FakeDocs()
+
+calls.clear()
+fake_feishu.replies.clear()
+app._handle_message(
+    event(
+        "头脑风暴：这份文档里的问题怎么解 https://acme.feishu.cn/docx/AbC123",
+        message_id="om_rt_doc",
+        chat_type="group",
+        mentions=[settings.bot_open_id, pair[1].open_id],
+    )
+)
+rt_payload = calls[0] if calls else {}
+check("圆桌+云文档：报名被投递", bool(rt_payload))
+check("圆桌+云文档：报名内容含文档正文", "离线文档正文" in rt_payload.get("user_text", ""))
+check("圆桌+云文档：内容远长于 120 字标题", len(rt_payload.get("user_text", "")) > 200)
+check("圆桌+云文档：本机器人不抢答", not fake_feishu.replies)
+
+
+def post_media_event(*, message_id, paragraphs, mentions=None, chat_type="group"):
+    mention_objects = [
+        types.SimpleNamespace(id=types.SimpleNamespace(open_id=oid), key="")
+        for oid in mentions or []
+    ]
+    sender = types.SimpleNamespace(
+        sender_id=types.SimpleNamespace(open_id="ou_test_user"),
+        sender_type="user",
+    )
+    message = types.SimpleNamespace(
+        message_id=message_id,
+        chat_id="oc_test_main",
+        chat_type=chat_type,
+        message_type="post",
+        content=_json.dumps({"title": "", "content": paragraphs}, ensure_ascii=False),
+        mentions=mention_objects,
+    )
+    return types.SimpleNamespace(event=types.SimpleNamespace(sender=sender, message=message))
+
+
+# 富文本「文字 + 图片」混排：附件也要进圆桌（图片落盘、路径交给每个角色）。
+calls.clear()
+fake_feishu.replies.clear()
+app._handle_message(
+    post_media_event(
+        message_id="om_rt_post_img",
+        paragraphs=[
+            [{"tag": "text", "text": "头脑风暴：这张版图截图里寄生电阻偏大"}],
+            [{"tag": "img", "image_key": "img_v3_post_1"}],
+        ],
+        mentions=[settings.bot_open_id, pair[1].open_id],
+    )
+)
+post_payload = calls[0] if calls else {}
+check("圆桌+富文本图片：仍然进入圆桌", bool(post_payload))
+check(
+    "圆桌+富文本图片：报名内容含图片说明",
+    "用户上传了一张图片" in post_payload.get("user_text", ""),
+)
+check(
+    "圆桌+富文本图片：报名内容含落盘路径",
+    "已保存到" in post_payload.get("user_text", ""),
+)
+check("圆桌+富文本图片：本机器人不抢答", not fake_feishu.replies)
+
+# 单机器人头脑风暴开场：同样要带云文档正文，而不是只有一句话话题。
+capture.user_text = ""
+fake_feishu.replies.clear()
+app.llm = capture
+app.brainstorm.llm = capture
+app._handle_message(
+    event(
+        "头脑风暴：这份文档里的问题怎么解 https://acme.feishu.cn/docx/AbC123",
+        message_id="om_bs_doc",
+    )
+)
+check("头脑风暴+云文档：开场提示词含文档正文", "离线文档正文" in capture.user_text)
+check("头脑风暴+云文档：提示词仍保留话题", "话题：" in capture.user_text)
+if app.brainstorm.has_active("oc_test_main", "product"):
+    app._handle_message(event("/bs end", message_id="om_bs_doc_end"))
+check("头脑风暴+云文档：话题正常收尾", not app.brainstorm.has_active("oc_test_main", "product"))
+
+# 单对单问答（私聊 / 群里只问一个机器人）：篇幅上限放宽，圆桌/头脑风暴不受影响。
+capture.extra_rules = ""
+capture.user_text = ""
+app.llm = capture
+app.brainstorm.llm = capture
+fake_feishu.replies.clear()
+app._handle_message(event("普通问答：寄生电阻怎么提准？", message_id="om_chat_style"))
+check(
+    "单对单问答带上放宽约束",
+    "放宽" in capture.extra_rules and "600" in capture.extra_rules,
+)
+check("单对单问答正常回复", any("已读取文件" in text for _, text in fake_feishu.replies))
+
+# 放开的是「问答」而不是「多机器人讨论」：头脑风暴开场不追加放宽约束。
+capture.extra_rules = ""
+fake_feishu.replies.clear()
+app._handle_message(event("头脑风暴：换个角度聊寄生电阻", message_id="om_bs_style"))
+check("头脑风暴不追加放宽约束", capture.extra_rules == "")
+if app.brainstorm.has_active("oc_test_main", "product"):
+    app._handle_message(event("/bs end", message_id="om_bs_style_end"))
 
 failed = [name for name, ok in checks if not ok]
 if failed:

@@ -71,6 +71,31 @@ def _post_to_text(content: dict) -> str:
     return "\n".join(parts)
 
 
+def _post_media(content: dict) -> list[tuple[str, str]]:
+    """提取富文本里的图片/文件元素，返回 [(kind, key)]（保持出现顺序）。
+
+    富文本消息可以「一段文字 + 一张图」混排，单机器人能看图占位、能抽文件正文，
+    圆桌/头脑风暴也必须能拿到同样的输入，所以这里把媒体元素也解析成附件。
+    """
+    found: list[tuple[str, str]] = []
+    for para in content.get("content") or []:
+        if not isinstance(para, list):
+            continue
+        for el in para:
+            if not isinstance(el, dict):
+                continue
+            tag = el.get("tag")
+            if tag == "img":
+                key = str(el.get("image_key") or "")
+                if key:
+                    found.append(("image", key))
+            elif tag in ("media", "file"):
+                key = str(el.get("file_key") or "")
+                if key:
+                    found.append(("file", key))
+    return found
+
+
 @dataclass
 class Attachment:
     """入站消息里的一个附件（图片/文件），需要再调 resources 接口才能拿到内容。"""
@@ -192,6 +217,12 @@ class FeishuClient:
             message_id = msg.message_id or ""
             if msg_type == "post":
                 raw_text = _post_to_text(content)
+                # 富文本里的图片/文件也当附件处理：下载 → 落盘 → 文本抽取说明，
+                # 由 main.py::_build_user_input 统一拼进模型输入（圆桌/头脑风暴同样受益）。
+                for kind, key in _post_media(content):
+                    attachments.append(
+                        Attachment(kind=kind, file_key=key, message_id=message_id)
+                    )
             elif msg_type == "text":
                 raw_text = content.get("text", "")
             elif msg_type == "image":

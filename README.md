@@ -1,5 +1,7 @@
 # 飞书多角色 Agent 机器人
 
+[![tests](https://github.com/Kalkula/feishu_robots/actions/workflows/tests.yml/badge.svg)](https://github.com/Kalkula/feishu_robots/actions/workflows/tests.yml)
+
 > 版本：**v3.2.0**（版本号见 `VERSION`，更新记录见 [CHANGELOG.md](CHANGELOG.md)）
 
 一个飞书**企业自建应用机器人**，在群聊/单聊里通过多个 **agent 角色分工**协同工作。当前角色体系锚定 **模拟后端 EDA 产品的产品工程师** 身份——懂模拟后端领域（版图/寄生/签核/PDK），但工作落点是 **EDA 工具产品本身**（竞品、需求、能力规划、精度与 runtime 指标、PDK 适配、客户反馈与硅后数据反哺），而非替用户做芯片设计。覆盖「市场竞品 → 产品规划 → 需求PRD → 版图工具 → 寄生后仿工具 → 签核工具 → PDK 适配 → 客户与 FA 联动 → 良率硅后数据 → UI/交互设计 → Demo 与原型研发 → 前后仿 Debug 根因定位」全链路，外加一个默认通用助理。每个角色有独立的 system prompt、独立的会话记忆，底层统一走 **OpenAI 兼容接口**。角色定义全部在 `config/roles.yaml`，可直接增删改。

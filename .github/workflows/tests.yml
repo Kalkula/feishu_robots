@@ -1,0 +1,64 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    env:
+      # 离线测试不需要真实凭证，仅用于满足 Settings.load() 的必填校验
+      FEISHU_APP_ID: cli_0000000000000000
+      FEISHU_APP_SECRET: ci-placeholder-secret
+      FEISHU_BOT_OPEN_ID: ou_00000000000000000000000000000000
+      LLM_API_KEY: sk-placeholder
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Create dummy bot configs
+        run: |
+          python - <<'EOF'
+          import hashlib
+          import pathlib
+          import yaml
+
+          roles = yaml.safe_load(open("config/roles.yaml", encoding="utf-8"))["roles"]
+          for role in roles:
+              key = role["key"]
+              bot_dir = pathlib.Path("bots") / key
+              bot_dir.mkdir(parents=True, exist_ok=True)
+              open_id = "ou_" + hashlib.md5(key.encode()).hexdigest()
+              (bot_dir / ".env").write_text(
+                  f"BOT_ROLE={key}\n"
+                  f"BOT_NAME={role['name']}\n"
+                  f"FEISHU_APP_ID=cli_{key}\n"
+                  f"FEISHU_APP_SECRET=ci-dummy-secret\n"
+                  f"FEISHU_BOT_OPEN_ID={open_id}\n",
+                  encoding="utf-8",
+              )
+          EOF
+
+      - name: Run offline test suite
+        run: |
+          python tests/test_media.py
+          python tests/test_feishu_docs.py
+          python tests/test_main_flow.py
+          python tests/test_reply_style.py
+          python tests/test_roundtable_join.py
+          python tests/test_brainstorm.py
+          python tests/test_usage_pricing.py

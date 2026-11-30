@@ -1,0 +1,75 @@
+# ============================================================
+# 模型方案配置（全局共享，助理机器人可对话切换）
+#
+# 两套方案：
+#   cn     —— 全国产模型，全部走 tokenplus 中转，只需 tokenplus key（默认）
+#   gemini —— 含 Gemini 的混合方案（当前版本），Google 角色需额外的 Google key
+#
+# 切换方式：@助理机器人 说「切换到 Gemini 方案」/「切回国产模型」，
+#          或命令行 ./botctl.sh plan gemini
+# 所有机器人进程在每次调用模型时实时读取当前方案，切换后无需重启。
+# ============================================================
+
+default_plan: cn
+
+# 模型服务商：base_url + key 来源
+# key 读取优先级：环境变量 > 项目根 .env（集中填写，所有机器人共用）
+providers:
+  tokenplus:
+    name: tokenplus 中转（国产模型）
+    base_url: https://api.tokenplus.cn/v1
+    key_env: TOKENPLUS_API_KEY
+    key_fallback_env: LLM_API_KEY   # 兼容：根 .env 原有的 key 直接复用
+  google:
+    name: Google Gemini（OpenAI 兼容端点）
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    key_env: GOOGLE_API_KEY
+
+plans:
+  # ------------------------------------------------------------
+  # 方案 A（默认）：全国产模型，只需一把 tokenplus key
+  # ------------------------------------------------------------
+  cn:
+    name: 全国产模型方案
+    description: 全部模型经 tokenplus 中转（DeepSeek / Qwen4-Max / GLM），无需 Google key
+    default_provider: tokenplus
+    default_model: deepseek/deepseek-v4.1-flash-1017
+    # 格式：provider|model_id
+    roles:
+      assistant: "tokenplus|deepseek/deepseek-v4.1-flash-1017"   # 高频轻量
+      market:    "tokenplus|deepseek/deepseek-v4.1-flash-1017"   # 中频
+      product:   "tokenplus|qwen/qwen4-max"           # 核心决策（Qwen4-Max：更快更省）
+      layout:    "tokenplus|z-ai/glm-5.3"
+      pex:       "tokenplus|qwen/qwen4-max"           # 深度分析（Qwen4-Max）
+      signoff:   "tokenplus|z-ai/glm-5.3"
+      pdk:       "tokenplus|deepseek/deepseek-v4.1-flash-1017"   # 高频轻量
+      support:   "tokenplus|deepseek/deepseek-v4.1-flash-1017"   # 高频轻量
+      yield:     "tokenplus|qwen/qwen4-max"           # 数据分析（Qwen4-Max）
+      ui:        "tokenplus|qwen/qwen4-max"           # 创意理解（Qwen4-Max）
+      demo:      "tokenplus|z-ai/glm-5.3"
+      debug:     "tokenplus|qwen/qwen4-max"           # 根因推理（Qwen4-Max）
+      rdlead:    "tokenplus|moonshot-ai/kimi-k3.1-pro"  # 研发方案/可行性 + 架构算法把关（Kimi K3.1 Pro）
+
+  # ------------------------------------------------------------
+  # 方案 B：含 Gemini 的混合方案（当前版本）
+  # Google 角色需要 GOOGLE_API_KEY，其余用 tokenplus key
+  # ------------------------------------------------------------
+  gemini:
+    name: Gemini 混合方案
+    description: 核心决策/创意用 Google Gemini，其余用国产模型；需 tokenplus + Google 两类 key
+    default_provider: tokenplus
+    default_model: deepseek/deepseek-v4.1-flash-1017
+    roles:
+      assistant: "tokenplus|deepseek/deepseek-v4.1-flash-1017"
+      market:    "google|gemini-4-hydrogen"                      # 快速日常档
+      product:   "google|gemini-4-neon"                          # 综合榜第一
+      layout:    "tokenplus|z-ai/glm-5.3"
+      pex:       "tokenplus|qwen/qwen4-max"
+      signoff:   "tokenplus|z-ai/glm-5.3"
+      pdk:       "tokenplus|deepseek/deepseek-v4.1-flash-1017"
+      support:   "google|gemini-4-hydrogen"
+      yield:     "tokenplus|qwen/qwen4-max"
+      ui:        "google|gemini-4-neon"
+      demo:      "tokenplus|z-ai/glm-5.3"
+      debug:     "tokenplus|qwen/qwen4-max"
+      rdlead:    "tokenplus|moonshot-ai/kimi-k3.1-pro"           # 研发方案/可行性 + 架构算法把关（Kimi）

@@ -1,0 +1,27 @@
+# ---- 机密：绝不入库 ----
+.env
+.env.*
+!.env.example
+bots/*/.env
+bots/*/.env.*
+bots/credentials.txt
+bots/credentials*.txt
+
+# ---- 运行时数据与日志 ----
+logs/
+run/*.pid
+run/service.started
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# ---- Python ----
+.venv/
+__pycache__/
+*.pyc
+
+# ---- 系统 ----
+.DS_Store
+*.log
+.pytest_cache/

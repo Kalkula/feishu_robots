@@ -1,0 +1,15 @@
+# 容器编排：崩溃自动重启、日志限制大小
+services:
+  feishu-agent:
+    build: .
+    image: feishu-multi-agent:latest
+    container_name: feishu-agent
+    restart: unless-stopped
+    # .env 不进镜像，运行时注入（机密信息不落镜像）
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

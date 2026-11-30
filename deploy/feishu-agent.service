@@ -1,0 +1,23 @@
+# 部署为 systemd 服务（Linux 服务器常驻，崩溃自动拉起）
+# 使用步骤见 README「部署」章节
+
+[Unit]
+Description=Feishu Multi-Role Agent (Analog Backend EDA PM)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 按需修改：运行用户与项目路径
+User=ubuntu
+WorkingDirectory=/opt/feishu-multi-agent
+# .env 含密钥，权限建议 600，仅运行用户可读
+EnvironmentFile=/opt/feishu-multi-agent/.env
+ExecStart=/opt/feishu-multi-agent/.venv/bin/python /opt/feishu-multi-agent/main.py
+Restart=always
+RestartSec=5
+StandardOutput=append:/opt/feishu-multi-agent/logs/agent.log
+StandardError=append:/opt/feishu-multi-agent/logs/agent.error.log
+
+[Install]
+WantedBy=multi-user.target

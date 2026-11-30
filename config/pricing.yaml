@@ -1,0 +1,137 @@
+# ============================================================
+# 模型价格表（用于「用量统计」里的费用估算）
+#
+# 计价口径：按各家官方挂牌价（2026-11 核对）估算，单位「货币 / 每百万 tokens」；
+#          中转站（tokenplus 等）若有折扣，把 discount 改成对应系数即可（如 0.65 = 6.5 折）。
+#
+# 维护方式（定期更新）：
+#   1. 价格变动时只改本文件，统计与估算实时生效，不用重启任何机器人进程；
+#   2. `./botctl.sh usage price --check` 会列出「已配置模型 → 命中哪条价格 / 是否有兜底」，
+#      以及价格表距今多少天；超过 recheck_days 天会提示更新；
+#   3. 看护进程每 24 小时在 logs/usage.log 记一条时效检查，方便回溯。
+#
+# 字段说明：
+#   input / output        输入价、输出价（currency 单位，默认 CNY/百万 tokens）
+#   input_cached          缓存命中的输入价（可选；缺省按 input 价保守估算）
+#   input_usd / output_usd 用美元标价的模型（如 Gemini），按 usd_cny 折算成 CNY
+#   note / source         价格备注与核对来源（给下次更新的人看）
+#   discount              全局折扣系数（中转价 = 官方价 × discount），默认 1.0
+#
+# 匹配规则：先精确匹配 models 的键，再按「最长前缀」匹配，都没命中用 default。
+# ============================================================
+currency: CNY
+unit_tokens: 1000000
+usd_cny: 7.10          # 美元价折算人民币所用汇率（Gemini 等按美元计价的模型）
+discount: 1.0          # 全局折扣：中转站报价 = 官方价 × discount（如 0.65 表示 6.5 折）
+recheck_days: 90       # 建议复查周期：超过这么多天会在统计里提示「价格待复核」
+updated: "2026-11-23"
+default:
+  input: 3.00
+  output: 12.00
+
+models:
+  # ---------- DeepSeek 系（assistant / pdk / support 等）----------
+  # 官方 V4.1-Flash-1017：高峰 $0.30 输入 / $1.20 输出（缓存命中 $0.006），约 ¥2 / ¥8
+  "deepseek/deepseek-v4.1-flash-1017":
+    input: 2.00
+    output: 8.00
+    input_cached: 0.04
+    note: "DeepSeek 官方高峰价（闲时约为一半）"
+    source: "https://api-docs.deepseek.com/quick_start/pricing"
+  "deepseek/deepseek-v4":
+    input: 3.00
+    output: 12.00
+    note: "DeepSeek V4 系列兜底（按 Pro 档估算）"
+  "deepseek/":
+    input: 2.00
+    output: 8.00
+    input_cached: 0.04
+    note: "DeepSeek 系前缀兜底"
+
+  # ---------- Kimi 系（product / pex / yield / ui / debug）----------
+  # Kimi K3.1 Pro 官方：¥13 输入 / ¥68 输出，缓存命中 ¥1.30
+  "moonshot-ai/kimi-k3.1-pro":
+    input: 13.00
+    output: 68.00
+    input_cached: 1.30
+    note: "Kimi 官方人民币价；Batch 为 6 折"
+    source: "https://platform.kimi.com/docs/pricing/chat"
+  "moonshot-ai/kimi":
+    input: 13.00
+    output: 68.00
+    input_cached: 1.30
+    note: "Kimi 系前缀兜底"
+  "moonshot-ai/":
+    input: 13.00
+    output: 68.00
+    input_cached: 1.30
+
+  # ---------- 千问 Qwen 系（qwen4-max：product / pex / yield / ui / debug）----------
+  # Qwen4-Max 官方：¥10 输入 / ¥30 输出，缓存命中 ¥0.5（国际站 $1.5 / $4.5 / $0.075）
+  "qwen/qwen4-max":
+    input: 10.00
+    output: 30.00
+    input_cached: 0.50
+    note: "阿里云百炼国内站按量价；思考模式计费与非思考同价（思考 token 计入输出）"
+    source: "https://developer.aliyun.com/article/1785557"
+  "qwen/qwen-3":
+    input: 10.00
+    output: 30.00
+    input_cached: 0.50
+    note: "Qwen3 系前缀兜底（按 Max 档估算，换模型前请核对）"
+  "qwen/":
+    input: 10.00
+    output: 30.00
+    input_cached: 0.50
+    note: "千问系前缀兜底"
+
+  # ---------- 智谱 GLM 系（layout / signoff / demo）----------
+  # GLM-5.3 官方：¥8 输入 / ¥28 输出，缓存命中 ¥2
+  "z-ai/glm-5.3":
+    input: 8.00
+    output: 28.00
+    input_cached: 2.00
+    note: "智谱官方人民币价"
+    source: "https://docs.bigmodel.cn/cn/guide/start/pricing"
+  "z-ai/glm":
+    input: 8.00
+    output: 28.00
+    input_cached: 2.00
+    note: "GLM 系前缀兜底"
+  "z-ai/":
+    input: 8.00
+    output: 28.00
+    input_cached: 2.00
+
+  # ---------- Google Gemini 系（gemini 方案：market / support / product / ui）----------
+  # 按美元挂牌价填，统计时用 usd_cny 折算
+  "gemini-4-hydrogen":
+    input_usd: 1.50
+    output_usd: 7.50
+    note: "Gemini 4 Hydrogen 官方价，1M 上下文统一定价"
+    source: "https://blog.google/intl/en-in/products/introducing-gemini-4-hydrogen/"
+  "gemini-4-neon":
+    input_usd: 3.00
+    output_usd: 15.00
+    input_cached_usd: 0.15
+    note: "Gemini 4 Neon 官方价"
+    source: "https://blog.google/intl/en-in/products/introducing-gemini-4-neon/"
+  "gemini-4":
+    input_usd: 3.00
+    output_usd: 15.00
+    input_cached_usd: 0.15
+    note: "Gemini 4 系前缀兜底（按 Neon 档，含缓存输入价）"
+
+  # ---------- 其它常见模型兜底（未在本项目配置，留作切换备用）----------
+  "gpt-5":
+    input: 9.00
+    output: 72.00
+    note: "未核对，估算占位；换模型前请先更新"
+  "gpt-":
+    input: 18.00
+    output: 72.00
+    note: "未核对，估算占位"
+  "claude-":
+    input: 21.00
+    output: 105.00
+    note: "未核对，估算占位"
